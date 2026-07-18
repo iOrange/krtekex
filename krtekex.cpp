@@ -74,10 +74,12 @@ size_t lzrwkh_decompress(const uint8_t* compressed, uint8_t* decompressed, const
     return dstSize;
 }
 
+constexpr uint64_t kMagicKRTEZ = 0x7A6574726B;
+constexpr uint64_t kMagicKRTEK = 0x6B6574726B;
 
 #pragma pack(push, 1)
 struct KRTEKPakHeader {
-    uint64_t    magic;      // "krtez\x00\x00\x00\x00"
+    uint64_t    magic;
     uint32_t    tocOffset;
     uint32_t    tocSize;
     uint32_t    compressionLevel;
@@ -175,26 +177,36 @@ int wmain(int argc, wchar_t** argv) {
 
     MappedWinFile file;
     if (MapWinFile(inputPack, file)) {
+
+        fs::create_directories(outputPath);
+
         const KRTEKPakHeader* hdr = rcast<const KRTEKPakHeader*>(file.ptr);
         const KRTEKTocRecord* toc = rcast<const KRTEKTocRecord*>(file.ptr + hdr->tocOffset);
+
+        const bool isCompressed = (hdr->magic == kMagicKRTEZ);
+        if (isCompressed) {
+            std::wcout << L"Archive is KRTEZ, compressed" << std::endl;
+        } else {
+            std::wcout << L"Archive is KRTEK, uncompressed" << std::endl;
+        }
 
         const size_t numTocRecords = hdr->tocSize / sizeof(KRTEKTocRecord);
         for (size_t i = 0; i < numTocRecords; ++i) {
             fs::path fileName(toc[i].name);
 
-            const uint8_t* compressed = file.ptr + toc[i].offset;
-            const uint32_t decompressedSize = rcast<const uint32_t*>(compressed)[1];
+            if (!isCompressed) {
+                std::wcout << L"Extracting " << fileName << ",  size = " << toc[i].size << " bytes" << std::endl;
+                DumpToWinFile(outputPath / fileName, file.ptr + toc[i].offset, toc[i].size);
+            } else {
+                const uint8_t* compressed = file.ptr + toc[i].offset;
+                const uint32_t decompressedSize = rcast<const uint32_t*>(compressed)[1];
 
-            std::wcout << L"Extracting " << fileName << ", comp = " << toc[i].size << ",  decomp = " << decompressedSize << std::endl;
-#if 0
-            DumpToWinFile(outputPath / fileName, file.ptr + toc[i].offset, toc[i].size);
-#else
+                std::wcout << L"Extracting " << fileName << ", comp = " << toc[i].size << ",  decomp = " << decompressedSize << std::endl;
 
-            std::vector<uint8_t> decompressed(decompressedSize);
-            ULONG outSize = 0;
-            outSize = lzrwkh_decompress(compressed + sizeof(uint32_t[2]), decompressed.data(), toc[i].size - sizeof(uint32_t[2]));
-            DumpToWinFile(outputPath / fileName, decompressed.data(), decompressed.size());
-#endif
+                std::vector<uint8_t> decompressed(decompressedSize);
+                lzrwkh_decompress(compressed + sizeof(uint32_t[2]), decompressed.data(), toc[i].size - sizeof(uint32_t[2]));
+                DumpToWinFile(outputPath / fileName, decompressed.data(), decompressed.size());
+            }
         }
 
         UnmapWinFile(file);
